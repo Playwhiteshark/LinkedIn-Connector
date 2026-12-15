@@ -13,9 +13,10 @@ function createServer(env: Env): McpServer {
     {
       instructions: [
         "LinkedIn Connector acts on the user's own LinkedIn account through LinkedIn's official API.",
-        "It can publish and delete the user's posts. Publishing is public and immediate:",
-        "always draft first, show the user the exact final post, and publish only after explicit approval.",
-        "It cannot edit profile fields or read the feed, comments or analytics.",
+        "It can publish (text, link, images, video, documents, reshares), edit and delete the user's posts, and comment on or react to posts.",
+        "Everything it publishes is immediate and visible to others:",
+        "always draft first, show the user the exact final text and media, and publish, comment, react or edit only after explicit approval.",
+        "It cannot read the feed or other people's posts, look up people by name, or edit profile fields.",
       ].join(" "),
     },
   );
