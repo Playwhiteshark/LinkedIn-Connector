@@ -12,17 +12,6 @@ Every deployment is personal: you run your own Worker with your own LinkedIn app
 
 Then ask Claude: *"Set up my own LinkedIn connector."* You sign in to each service and type the secrets yourself; Claude runs the rest. Prefer to do it by hand? Follow [Setup](#setup) below, or read the [skill](skills/deploy-linkedin-connector/SKILL.md) as a checklist.
 
-## The author's deployment
-
-For reference; your own values will differ (you must replace the KV id in `wrangler.jsonc`).
-
-| Item | Value |
-|---|---|
-| Worker | `linkedin-connector` on `<account-subdomain>.workers.dev` (MCP endpoint `/mcp`), KV `OAUTH_KV` = `linkedin-connector-oauth-kv` |
-| Secret names | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `ALLOWED_LINKEDIN_EMAIL` |
-| LinkedIn developer app | "Playwhiteshark Post Connector" (app id <app-id>), products Share on LinkedIn + Sign In with LinkedIn using OpenID Connect |
-| LinkedIn Page (app publisher) | "Playwhiteshark Tools" (`<page-url>`), owner is the admin |
-
 ## What it can do
 
 | Tool | Effect |
@@ -76,10 +65,11 @@ Anyone else, including other LinkedIn users, is refused. To reset ownership, del
 ```powershell
 npm install
 npx wrangler login
-npx wrangler kv namespace create OAUTH_KV   # put the returned id into wrangler.jsonc
+npx wrangler kv namespace create OAUTH_KV
+cp wrangler.jsonc wrangler.local.jsonc        # gitignored; put the returned id in this copy
 ```
 
-Replace the URLs below (`<your-worker>`) with your own Worker's hostname throughout.
+Below, `<your-worker>` is your Worker's hostname, `<name>.<account-subdomain>.workers.dev` (shown by the first deploy).
 
 ### 3. Secrets and deploy
 
