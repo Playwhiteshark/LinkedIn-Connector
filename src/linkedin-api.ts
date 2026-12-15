@@ -15,8 +15,11 @@ export type LinkedInUserInfo = {
 };
 
 export class LinkedInError extends Error {
-  constructor(message: string, readonly status: number) {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -70,11 +73,15 @@ export async function getUserInfo(accessToken: string): Promise<LinkedInUserInfo
 }
 
 export class LinkedInClient {
-  constructor(
-    private readonly accessToken: string,
-    private readonly memberSub: string,
-    private readonly apiVersion: string,
-  ) {}
+  private readonly accessToken: string;
+  private readonly memberSub: string;
+  private readonly apiVersion: string;
+
+  constructor(accessToken: string, memberSub: string, apiVersion: string) {
+    this.accessToken = accessToken;
+    this.memberSub = memberSub;
+    this.apiVersion = apiVersion;
+  }
 
   get personUrn(): string {
     return `urn:li:person:${this.memberSub}`;
@@ -280,63 +287,92 @@ export class LinkedInClient {
     }
   }
 
-  // Comments use the unversioned /v2/socialActions endpoint: the versioned /rest/ one returns
-  // 403 partnerApiSocialActions.CREATE unless the app has the Community Management API.
+  // Comments and reactions: LinkedIn's versioned /rest/ endpoints return 403 partnerApi… for self-serve apps
+  // (they need the Community Management API). So each call tries /rest first (works for approved apps and
+  // keeps working if /v2 is retired) and falls back to the legacy unversioned /v2 endpoints on that 403.
   private v2Headers(extra: Record<string, string> = {}): Record<string, string> {
     return { Authorization: `Bearer ${this.accessToken}`, "X-Restli-Protocol-Version": "2.0.0", ...extra };
   }
 
-  /** Comment on a post, or reply to a comment when `parentComment` is given. Returns the new comment URN. */
-  async createComment(post: string, text: string, parentComment?: string): Promise<string> {
-    const target = parentComment ?? post;
-    const res = await fetch(`https://api.linkedin.com/v2/socialActions/${encodeURIComponent(target)}/comments`, {
-      method: "POST",
-      headers: this.v2Headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        actor: this.personUrn,
-        object: post,
-        message: { text },
-        ...(parentComment ? { parentComment } : {}),
-      }),
+  /** Comment on a post, or reply to a comment when `parentComment` is given. */
+  async createComment(post: string, text: string, parentComment?: string): Promise<{ urn: string; route: Route }> {
+    const target = encodeURIComponent(parentComment ?? post);
+    const body = JSON.stringify({
+      actor: this.personUrn,
+      object: post,
+      message: { text },
+      ...(parentComment ? { parentComment } : {}),
     });
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.status !== 201 && !res.ok) {
-      throw new LinkedInError(`LinkedIn comment failed (${res.status}): ${describe(body)}`, res.status);
-    }
-    const urn = (body.$URN ?? body.commentUrn ?? res.headers.get("x-restli-id") ?? body.id) as unknown;
-    return typeof urn === "string" ? urn : String(urn ?? "");
-  }
-
-  async deleteComment(post: string, commentId: string): Promise<void> {
-    const url = `https://api.linkedin.com/v2/socialActions/${encodeURIComponent(post)}/comments/${encodeURIComponent(commentId)}?actor=${encodeURIComponent(this.personUrn)}`;
-    const res = await fetch(url, { method: "DELETE", headers: this.v2Headers() });
-    if (res.status !== 204 && !res.ok) {
-      throw new LinkedInError(`LinkedIn comment deletion failed (${res.status}): ${describe(await readError(res))}`, res.status);
-    }
-  }
-
-  async react(root: string, reactionType: ReactionType): Promise<void> {
-    const res = await fetch(`https://api.linkedin.com/rest/reactions?actor=${encodeURIComponent(this.personUrn)}`, {
-      method: "POST",
-      headers: this.headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ root, reactionType }),
+    return this.withFallback("comment", [
+      ["rest", () => fetch(`https://api.linkedin.com/rest/socialActions/${target}/comments`, { method: "POST", headers: this.headers({ "Content-Type": "application/json" }), body })],
+      ["v2", () => fetch(`https://api.linkedin.com/v2/socialActions/${target}/comments`, { method: "POST", headers: this.v2Headers({ "Content-Type": "application/json" }), body })],
+    ], async (res) => {
+      const json = (await res.clone().json().catch(() => ({}))) as Record<string, unknown>;
+      const urn = json.$URN ?? json.commentUrn ?? res.headers.get("x-restli-id") ?? json.id;
+      return typeof urn === "string" ? urn : String(urn ?? "");
     });
-    if (res.status !== 201 && !res.ok) {
-      throw new LinkedInError(`LinkedIn reaction failed (${res.status}): ${describe(await readError(res))}`, res.status);
-    }
   }
 
-  async removeReaction(root: string): Promise<void> {
+  async deleteComment(post: string, commentId: string): Promise<Route> {
+    const path = `socialActions/${encodeURIComponent(post)}/comments/${encodeURIComponent(commentId)}?actor=${encodeURIComponent(this.personUrn)}`;
+    const { route } = await this.withFallback("comment deletion", [
+      ["rest", () => fetch(`https://api.linkedin.com/rest/${path}`, { method: "DELETE", headers: this.headers({ "X-RestLi-Method": "DELETE" }) })],
+      ["v2", () => fetch(`https://api.linkedin.com/v2/${path}`, { method: "DELETE", headers: this.v2Headers() })],
+    ]);
+    return route;
+  }
+
+  async react(root: string, reactionType: ReactionType): Promise<Route> {
+    const actor = encodeURIComponent(this.personUrn);
+    const body = JSON.stringify({ root, reactionType });
+    const attempts: Attempt[] = [
+      ["rest", () => fetch(`https://api.linkedin.com/rest/reactions?actor=${actor}`, { method: "POST", headers: this.headers({ "Content-Type": "application/json" }), body })],
+      ["v2", () => fetch(`https://api.linkedin.com/v2/reactions?actor=${actor}`, { method: "POST", headers: this.v2Headers({ "Content-Type": "application/json" }), body })],
+    ];
+    if (reactionType === "LIKE") {
+      attempts.push(["v2-likes", () => fetch(`https://api.linkedin.com/v2/socialActions/${encodeURIComponent(root)}/likes`, {
+        method: "POST",
+        headers: this.v2Headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ actor: this.personUrn, object: root }),
+      })]);
+    }
+    const { route } = await this.withFallback("reaction", attempts);
+    return route;
+  }
+
+  async removeReaction(root: string): Promise<Route> {
     const key = `(actor:${encodeURIComponent(this.personUrn)},entity:${encodeURIComponent(root)})`;
-    const res = await fetch(`https://api.linkedin.com/rest/reactions/${key}`, {
-      method: "DELETE",
-      headers: this.headers({ "X-RestLi-Method": "DELETE" }),
-    });
-    if (res.status !== 204 && !res.ok) {
-      throw new LinkedInError(`LinkedIn reaction removal failed (${res.status}): ${describe(await readError(res))}`, res.status);
+    const { route } = await this.withFallback("reaction removal", [
+      ["rest", () => fetch(`https://api.linkedin.com/rest/reactions/${key}`, { method: "DELETE", headers: this.headers({ "X-RestLi-Method": "DELETE" }) })],
+      ["v2", () => fetch(`https://api.linkedin.com/v2/reactions/${key}`, { method: "DELETE", headers: this.v2Headers() })],
+      ["v2-likes", () => fetch(`https://api.linkedin.com/v2/socialActions/${encodeURIComponent(root)}/likes/${encodeURIComponent(this.personUrn)}?actor=${encodeURIComponent(this.personUrn)}`, { method: "DELETE", headers: this.v2Headers() })],
+    ]);
+    return route;
+  }
+
+  /**
+   * Try each route in order. A route that LinkedIn refuses as partner-only (403) or doesn't know (404/405/410)
+   * falls through to the next one; any other failure stops. The last refusal is thrown if none succeed.
+   */
+  private async withFallback<T = undefined>(
+    what: string,
+    attempts: Attempt[],
+    read?: (res: Response) => Promise<T>,
+  ): Promise<{ urn: T; route: Route }> {
+    let last: LinkedInError | undefined;
+    for (const [route, call] of attempts) {
+      const res = await call();
+      if (res.ok) return { urn: (read ? await read(res) : undefined) as T, route };
+      const error = new LinkedInError(`LinkedIn ${what} failed on ${route} (${res.status}): ${describe(await readError(res))}`, res.status);
+      if (!isPartnerGate(error) && ![404, 405, 410].includes(res.status)) throw error;
+      last = error;
     }
+    throw last ?? new LinkedInError(`LinkedIn ${what} failed.`, 0);
   }
 }
+
+export type Route = "rest" | "v2" | "v2-likes";
+type Attempt = [Route, () => Promise<Response>];
 
 export const REACTION_TYPES = ["LIKE", "PRAISE", "EMPATHY", "INTEREST", "APPRECIATION", "ENTERTAINMENT"] as const;
 export type ReactionType = (typeof REACTION_TYPES)[number];

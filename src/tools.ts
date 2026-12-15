@@ -87,10 +87,10 @@ export function registerTools(server: McpServer, env: Env, getProps: () => Grant
           "PUBLIC or CONNECTIONS visibility",
           "repost someone's post with your own commentary",
           "edit the text of your own post",
-          "comment on a post, reply to a comment, delete your own comment (legacy /v2 endpoint)",
+          "comment on a post, reply to a comment, delete your own comment (current endpoint first, legacy /v2 fallback)",
           "delete your own posts",
         ],
-        likelyBlocked: "Reactions (like, celebrate…) are reserved for LinkedIn Community Management partners; the tool will say so if LinkedIn refuses.",
+        likelyBlocked: "Reactions (like, celebrate…) are partner-only on LinkedIn's current endpoint; the tool falls back to legacy /v2 routes and says so if all refuse.",
         notAvailable: "Reading the feed, other people's posts, comments or analytics, looking up a member's URN by name, and editing profile fields are not available through LinkedIn's self-serve API.",
       });
     },
@@ -285,8 +285,8 @@ export function registerTools(server: McpServer, env: Env, getProps: () => Grant
         const parent = parseCommentRef(input.target);
         const post = parent ? commentPost(parent) : parsePostRef(input.target);
         if (!post) return fail("target is not a recognisable LinkedIn post or comment URL/URN. Use … → Copy link to post on LinkedIn.");
-        const urn = await li.createComment(post, input.text, parent ?? undefined);
-        return ok({ commented: true, post, ...(parent ? { replyTo: parent } : {}), commentUrn: urn || undefined, url: postUrl(post) });
+        const { urn, route } = await li.createComment(post, input.text, parent ?? undefined);
+        return ok({ commented: true, post, ...(parent ? { replyTo: parent } : {}), commentUrn: urn || undefined, url: postUrl(post), route });
       }),
   );
 
@@ -305,8 +305,8 @@ export function registerTools(server: McpServer, env: Env, getProps: () => Grant
       run(async (li) => {
         const urn = parseCommentRef(input.comment);
         if (!urn) return fail("Not a recognisable comment URN or link.");
-        await li.deleteComment(commentPost(urn), commentId(urn));
-        return ok({ deleted: true, commentUrn: urn });
+        const route = await li.deleteComment(commentPost(urn), commentId(urn));
+        return ok({ deleted: true, commentUrn: urn, route });
       }),
   );
 
@@ -314,7 +314,7 @@ export function registerTools(server: McpServer, env: Env, getProps: () => Grant
     "linkedin_react",
     {
       title: "React to a LinkedIn post or comment",
-      description: `Add the user's reaction to a post or comment, or remove it with reaction "REMOVE". LIKE=Like, PRAISE=Celebrate, EMPATHY=Love, INTEREST=Insightful, APPRECIATION=Support, ENTERTAINMENT=Funny. ${APPROVAL} LinkedIn may reserve reactions for partner apps; the tool says so if it refuses.`,
+      description: `Add the user's reaction to a post or comment, or remove it with reaction "REMOVE". LIKE=Like, PRAISE=Celebrate, EMPATHY=Love, INTEREST=Insightful, APPRECIATION=Support, ENTERTAINMENT=Funny. ${APPROVAL} Tries LinkedIn's current endpoint, then the legacy /v2 ones (LIKE has one extra legacy route); if all refuse, the tool says reactions are partner-only.`,
       inputSchema: z.object({
         target: z.string().min(1).describe("Post or comment: linkedin.com URL or URN."),
         reaction: z.enum([...REACTION_TYPES, "REMOVE"]).default("LIKE"),
@@ -327,11 +327,11 @@ export function registerTools(server: McpServer, env: Env, getProps: () => Grant
         const root = parseCommentRef(input.target) ?? parsePostRef(input.target);
         if (!root) return fail("target is not a recognisable LinkedIn post or comment URL/URN.");
         if (input.reaction === "REMOVE") {
-          await li.removeReaction(root);
-          return ok({ removed: true, target: root });
+          const route = await li.removeReaction(root);
+          return ok({ removed: true, target: root, route });
         }
-        await li.react(root, input.reaction);
-        return ok({ reacted: input.reaction, target: root });
+        const route = await li.react(root, input.reaction);
+        return ok({ reacted: input.reaction, target: root, route });
       }),
   );
 }
