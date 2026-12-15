@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { escapeLittleText, toCommentary } from "../src/little-text.ts";
+import { escapeLittleText, mentionsIn, toCommentary } from "../src/little-text.ts";
 
 test("escapes every reserved character", () => {
   assert.equal(escapeLittleText("a|b{c}d@e[f]g(h)i<j>k#l\\m*n_o~p"),
@@ -23,6 +23,19 @@ test("hashtag at start and after newline", () => {
 
 test("mid-word and lone # are escaped, not hashtags", () => {
   assert.equal(toCommentary("C# and issue# 5 and #"), "C\\# and issue\\# 5 and \\#");
+});
+
+test("mentions become Little Text mentions; the rest is still escaped", () => {
+  assert.equal(
+    toCommentary("Thanks @[Rufus Smith](urn:li:person:Ab_12-c) and @[UCL](urn:li:organization:123) #robots!"),
+    "Thanks @[Rufus Smith](urn:li:person:Ab_12-c) and @[UCL](urn:li:organization:123) {hashtag|\\#|robots}!",
+  );
+  assert.deepEqual(mentionsIn("hi @[A_B](urn:li:person:x)"), [{ name: "A_B", urn: "urn:li:person:x" }]);
+  assert.equal(toCommentary("@[A_B](urn:li:person:x)"), "@[A\\_B](urn:li:person:x)");
+});
+
+test("mention-like text without a URN is escaped", () => {
+  assert.equal(toCommentary("@[Bob](https://x.y) and @bob"), "\\@\\[Bob\\]\\(https://x.y\\) and \\@bob");
 });
 
 test("brackets in text are escaped", () => {

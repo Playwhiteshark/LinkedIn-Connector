@@ -16,19 +16,28 @@ Then ask Claude: *"Set up my own LinkedIn connector."* You sign in to each servi
 
 | Tool | Effect |
 |---|---|
-| `linkedin_whoami` | Show the connected member, scopes and when LinkedIn access expires |
-| `linkedin_create_post` | Publish a text post, optionally with one link card or one image (JPEG/PNG/GIF, ≤ 8 MB), `PUBLIC` or `CONNECTIONS`. Requires `confirm_publish: true` |
+| `linkedin_whoami` | Show the connected member, what the connector can do, scopes and when LinkedIn access expires |
+| `linkedin_resolve_post` | Turn a post or comment link into its URN (local parsing, reads nothing from LinkedIn) |
+| `linkedin_create_post` | Publish a post, `PUBLIC` or `CONNECTIONS`, with at most one of: link card, one image, 2–20 images with alt text, a video (≤ 100 MB, optional thumbnail and SRT captions) or a PDF/PPT(X)/DOC(X) carousel (≤ 100 MB). `reshare_of` reposts someone's post with your commentary. Requires `confirm_publish: true` |
+| `linkedin_edit_post` | Replace the text of one of the member's posts (media stays). Requires `confirm_edit: true` |
 | `linkedin_delete_post` | Delete one of the member's posts by URN. Requires `confirm_delete: true` |
+| `linkedin_comment` | Comment on a post, or reply to a comment when given a comment link/URN. Requires `confirm_publish: true` |
+| `linkedin_delete_comment` | Delete one of the member's comments. Requires `confirm_delete: true` |
+| `linkedin_react` | Like/Celebrate/Love/Insightful/Support/Funny a post or comment, or remove the reaction. Requires `confirm: true`. LinkedIn may refuse (see below) |
 
-`#hashtags` in post text become real hashtags; every other LinkedIn "Little Text" reserved character is escaped so the text posts exactly as written.
+Post and comment targets can be a link copied from LinkedIn ("… → Copy link to post", or a comment's link) or a URN.
+
+In post text, `#hashtags` become real hashtags and `@[Exact Name](urn:li:person:<id>)` or `@[Exact Company](urn:li:organization:<id>)` becomes a real mention. Every other LinkedIn "Little Text" reserved character is escaped so the text posts exactly as written.
 
 ## What LinkedIn does not allow (self-serve apps)
 
 These are LinkedIn API constraints, not missing features:
 
 - **Editing profile fields** (headline, About, experience, skills, photo): no public write API. Profile editing APIs are restricted to approved partners. Do it at linkedin.com/in/me.
-- **Reading the feed, your past posts, comments, reactions or analytics**: needs `r_member_social` or Community Management API access, which LinkedIn grants only to approved partners.
-- **@mentions** need the mentioned member's URN, which self-serve apps cannot look up, so they post as plain text.
+- **Reading the feed, other people's posts, comments, reactions or analytics**: needs `r_member_social` or Community Management API access, which LinkedIn grants only to approved partners. So the connector can't find "someone's latest post": paste the post's link.
+- **Comments** try LinkedIn's current `/rest/socialActions` endpoint first. It returns `403 partnerApiSocialActions.CREATE` for self-serve apps ([report](https://github.com/trypostit/trypost/issues/465)), so the connector falls back to the legacy `/v2/socialActions` endpoint, which others report still accepts them (Sep–Nov 2026). LinkedIn could retire `/v2` without notice; the tool result says which route was used.
+- **Reactions** on `/rest/reactions` return `403 partnerApiReactions.CREATE` for self-serve apps ([report](https://community.make.com/t/403-permissions-error-linkedin-repost-like-commenting/88270)). The connector then tries legacy `/v2/reactions`, and for a Like `/v2/socialActions/{urn}/likes` ([reported working](https://github.com/vlpmedialtd/linkedin-mcp/commit/d580c695995762db8d02b2f1c83c47317ef5a37e)). If every route refuses, it says reactions are partner-only.
+- **@mentions** need the person's or company's URN, which self-serve apps cannot look up by name. Mentions in comments aren't supported.
 - **Token refresh**: self-serve member tokens last **60 days** and cannot be refreshed. When they expire, tools say so. Disconnect and reconnect the connector to sign in again.
 
 ## Architecture
@@ -39,7 +48,7 @@ MCP client ──OAuth 2.1 + PKCE──▶ Worker (workers-oauth-provider, grant
                                    │  └─▶ LinkedIn OAuth (openid profile email w_member_social)
                                    │  /callback: exchange code, check member is the owner (see below)
                                    ▼
-                                 /mcp tools ──▶ api.linkedin.com (/v2/userinfo, /rest/posts, /rest/images)
+                                 /mcp tools ──▶ api.linkedin.com (/v2/userinfo, /rest/posts, /rest/images, /rest/videos, /rest/documents, /rest/reactions, /v2/socialActions)
 ```
 
 The LinkedIn access token is stored only inside the encrypted grant props of `@cloudflare/workers-oauth-provider` in KV `OAUTH_KV`.
