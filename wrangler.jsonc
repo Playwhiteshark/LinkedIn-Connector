@@ -9,6 +9,7 @@
   "kv_namespaces": [
     {
       // OAuth grants/tokens (props encrypted by workers-oauth-provider) and short-lived login state.
+      // Put your own id in wrangler.local.jsonc (a gitignored copy of this file); npm run deploy uses it.
       "binding": "OAUTH_KV",
       "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
     }

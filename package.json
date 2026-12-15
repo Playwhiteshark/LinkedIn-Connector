@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "node scripts/wrangler.mjs dev",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test \"test/*.test.ts\"",
     "build": "wrangler deploy --dry-run --outdir .wrangler-build",
-    "deploy": "wrangler deploy"
+    "deploy": "node scripts/wrangler.mjs deploy"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "0.10.3",

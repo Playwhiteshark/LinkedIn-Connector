@@ -40,8 +40,8 @@ npx wrangler whoami         # confirm the right account
 npx wrangler kv namespace create OAUTH_KV
 ```
 
-Edit `wrangler.jsonc`:
-- set `kv_namespaces[0].id` to the id just returned (the committed id belongs to the original author and will not work for anyone else);
+Copy `wrangler.jsonc` to `wrangler.local.jsonc` (gitignored; `npm run deploy` and `npm run dev` use it) and in the copy:
+- set `kv_namespaces[0].id` to the id just returned (the committed file has a placeholder);
 - optionally change `"name"` (this becomes the Worker hostname).
 
 Work out the final URL: `https://<name>.<account-subdomain>.workers.dev`. Find the subdomain in the Cloudflare dashboard under Workers & Pages, or from the first deploy's output.
